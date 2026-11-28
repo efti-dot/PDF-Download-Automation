@@ -258,7 +258,7 @@ def verify_login(user: str, pw: str):
 def sign_in_screen() -> None:
     st.title("Nexus Automation Tools")
     st.caption("Sign in with your own Infor Nexus ID and password.")
-    with st.form("signin", clear_on_submit=True):     # password box is emptied after submit
+    with st.form("signin", clear_on_submit=False):     # password box is emptied after submit
         user = st.text_input("Nexus ID")
         pw = st.text_input("Password", type="password")
         go = st.form_submit_button("Login", type="primary")
