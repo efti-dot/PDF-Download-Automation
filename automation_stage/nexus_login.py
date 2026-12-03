@@ -14,6 +14,7 @@ CONFIG = {
     "orders_url": "https://network.infornexus.com/en/trade/OrdersView.jsp?legacy=true&grain=Order",
     "username_selector": "input[name='userid']",
     "password_selector": "input[name='uPassword']",
+    "access_code_selector": "input[name='code']",
     "submit_selector": "#loginButton",
     "logged_in_selector": "input[name='ordersFilterOrder']",
     "error_selector": "",
@@ -59,13 +60,7 @@ def is_logged_in(page: Page, timeout_ms: int = 8_000) -> bool:
         return False
 
 
-def login(page: Page, username: str, password: str) -> None:
-    """
-    1) log in, 2) open the Orders page (same for every account).
-    Raises LoginError (bad ID/password) or OrdersPageError (Orders page not available).
-    Raises SessionExpiredError without touching Nexus if there is no password,
-    so an empty password is never sent (it could count as a failed login).
-    """
+def login(page: Page, username: str, password: str, access_code: str = "") -> None:
     if not username or not password:
         raise SessionExpiredError("The Nexus session has ended. Please sign in again.")
     timeout = CONFIG["timeout_ms"]
@@ -74,6 +69,8 @@ def login(page: Page, username: str, password: str) -> None:
     page.wait_for_selector(CONFIG["username_selector"], timeout=timeout)
     page.fill(CONFIG["username_selector"], username)
     page.fill(CONFIG["password_selector"], password)
+    if access_code:
+        page.fill(CONFIG["access_code_selector"], access_code)
     page.click(CONFIG["submit_selector"])
 
     try:
@@ -83,7 +80,7 @@ def login(page: Page, username: str, password: str) -> None:
         if CONFIG["error_selector"] and page.locator(CONFIG["error_selector"]).count():
             msg = page.locator(CONFIG["error_selector"]).first.inner_text()
             raise LoginError(f"Login rejected by Nexus: {msg.strip()}")
-        raise LoginError("Login did not complete (wrong ID/password).")
+        raise LoginError("Login did not complete (wrong ID, password or access code).")
 
     page.goto(CONFIG["orders_url"], wait_until="domcontentloaded")
     try:
@@ -147,15 +144,9 @@ def _reuse_session(browser, state: Path):
 
 
 def get_logged_in_context(p, headless: bool = True):
-    """
-    Returns (browser, context, page), logged in to Nexus.
-    1) If NEXUS_STATE_FILE points to a saved session that is still valid, it is reused.
-    2) Otherwise, if NEXUS_PASSWORD is set, a fresh login is done (app sign-in check,
-       or the stand-alone scripts with a .env file).
-    3) Otherwise SessionExpiredError (the app keeps cookies only, never the password).
-    """
     username = os.getenv("NEXUS_USERNAME")
     password = os.getenv("NEXUS_PASSWORD")
+    access_code = os.getenv("NEXUS_ACCESS_CODE", "").strip()
     state = _state_file()
     has_state = bool(state and state.exists())
     if not username or (not password and not has_state):
@@ -177,7 +168,7 @@ def get_logged_in_context(p, headless: bool = True):
     page = context.new_page()
     page.set_default_timeout(CONFIG["timeout_ms"])
     try:
-        login(page, username, password)
+        login(page, username, password, access_code)
     except Exception:
         browser.close()
         raise

@@ -216,13 +216,11 @@ def read_state_file(path: Path) -> str | None:
         return None
 
 
-def verify_login(user: str, pw: str):
-    """Returns (ok, kind, message, nexus_state). Runs the worker in --check-login mode.
-    This is the ONLY place the password is used. nexus_state = the Nexus cookies
-    from this login; all runs use them instead of the password."""
+def verify_login(user: str, pw: str, access_code: str = ""):
     with tempfile.TemporaryDirectory(prefix="nexus_chk_") as tmp:
         state_file = Path(tmp) / "state.json"
         env = {**os.environ, "NEXUS_USERNAME": user, "NEXUS_PASSWORD": pw,
+               "NEXUS_ACCESS_CODE": access_code,
                "NEXUS_SCREENSHOT_DIR": str(Path(tmp) / "shots"),
                "NEXUS_STATE_FILE": str(state_file)}
         try:
@@ -244,7 +242,9 @@ def verify_login(user: str, pw: str):
                     return False, "system", "Could not keep the Nexus session (server problem).", None
                 return True, "", "", nexus_state
             if d.get("kind") == "login":
-                return False, "login", "Login failed. Check your Nexus ID and password.", None
+                return False, "login", ("Login failed. Check your Nexus ID and password, and "
+                                        "the access code if your account needs one "
+                                        "(each code can be used only once)."), None
             if d.get("kind") == "orders":
                 log.info("orders page not available: %s", d.get("error"))
                 return False, "orders", ("Your login works, but the Orders page could not be "
@@ -258,14 +258,19 @@ def verify_login(user: str, pw: str):
 def sign_in_screen() -> None:
     st.title("Nexus Automation Tools")
     st.caption("Sign in with your own Infor Nexus ID and password.")
-    with st.form("signin", clear_on_submit=False):     # password box is emptied after submit
+    with st.form("signin", clear_on_submit=False):
         user = st.text_input("Nexus ID")
         pw = st.text_input("Password", type="password")
+        access_code = st.text_input(
+            "Access code (if required)",
+            help="Only for accounts that need an access code to log in to Nexus. "
+                 "Leave empty otherwise.")
         go = st.form_submit_button("Login", type="primary")
     if not go:
         return
 
     user = user.strip()
+    access_code = access_code.strip()
     if not user or not pw:
         st.error("Enter both your Nexus ID and password.")
         return
@@ -279,7 +284,7 @@ def sign_in_screen() -> None:
             st.warning("The server is busy right now. Please try again in a few minutes.")
             return
         with st.spinner("Checking your Nexus login..."):
-            valid, kind, msg, nexus_state = verify_login(user, pw)
+            valid, kind, msg, nexus_state = verify_login(user, pw, access_code)
 
     if valid:
         clear_failures(user)
@@ -415,7 +420,7 @@ def run_batch(po_list: list, user: str, token: str, mode: str = "pdf") -> dict:
         state_file.write_text(nexus_state, encoding="utf-8")
 
     env = {**os.environ, "NEXUS_USERNAME": user, "NEXUS_PASSWORD": "",
-           "NEXUS_SCREENSHOT_DIR": str(shots), "NEXUS_STATE_FILE": str(state_file)}
+           "NEXUS_ACCESS_CODE": "", "NEXUS_SCREENSHOT_DIR": str(shots), "NEXUS_STATE_FILE": str(state_file)}
     cmd = [sys.executable, "-u", str(WORKER), "--po-file", str(po_file),
            "--out", str(out_dir), "--headless"]
     if mode == "summary":
