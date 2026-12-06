@@ -328,7 +328,7 @@ def rows_to_df(rows: list) -> pd.DataFrame:
 
 
 def summary_excel(rows: list) -> bytes | None:
-    done = [{"PO": r["po"], "Plan": p["plan"], **p["totals"]}
+    done = [{"PO": r["po"], **p["totals"]}
             for r in rows if r.get("status") == "done"
             for p in r.get("plans", [])]
     failed = [r for r in rows if r.get("status") != "done"]

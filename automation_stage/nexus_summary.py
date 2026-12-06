@@ -202,21 +202,17 @@ def collect_po_summary(page: Page, po_id: str) -> dict:
         if totals:
             done.append({"plan": plan["plan"], "totals": totals})
         else:
-            failed.append(f"plan {plan['plan']}: {err}")
+            failed.append(err)
 
-    skipped = ", ".join(f"{n} {s}" for s, n in found["skipped"].items())
     if not done:
-        return {"po": po_id, "status": "error", "note": "; ".join(failed)}
+        return {"po": po_id, "status": "error", "note": "; ".join(dict.fromkeys(failed))}
 
-    parts = [f"Plan {d['plan']}: Qty {d['totals']['Item Qty']}, "
-             f"Pkgs {d['totals']['Pkg Count']}, "
+    parts = [f"Qty {d['totals']['Item Qty']}, Pkgs {d['totals']['Pkg Count']}, "
              f"Gross {d['totals']['Gross']} {d['totals']['Weight Unit']}, "
              f"Vol {d['totals']['Vol']} {d['totals']['Vol Unit']}" for d in done]
     note = " | ".join(parts)
-    if skipped:
-        note += f" (skipped: {skipped})"
     if failed:
-        note += f" (not read: {'; '.join(failed)})"
+        note += f" ({len(failed)} Active plan(s) could not be read)"
     return {"po": po_id, "status": "done", "plans": done, "note": note}
 
 
