@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -34,6 +35,9 @@ COOKIE_NAME = "nexus_sid"
 
 PAGE_PDF = "DPO PDF download"
 PAGE_SUMMARY = "Packing Plans"
+PAGE_MASTER_PO = "Master PO download"
+
+MASTER_PDF_NAME = "master_po.pdf"
 
 # PO summary Excel columns
 SUMMARY_COLUMNS = ["PO", "Item Qty", "Pkg Count", "Net Net", "Net", "Gross",
@@ -257,7 +261,7 @@ def verify_login(user: str, pw: str, access_code: str = ""):
 
 def sign_in_screen() -> None:
     st.title("Nexus Automation Tools")
-    st.caption("Sign in with your own Infor Nexus ID and password.")
+    st.caption("Login with your own Infor Nexus ID and password.")
     with st.form("signin", clear_on_submit=False):
         user = st.text_input("Nexus ID")
         pw = st.text_input("Password", type="password")
@@ -404,10 +408,41 @@ SESSION_ENDED_MSG = ("Your Nexus session has ended. Download any results below, 
                      "then log out and sign in again.")
 
 
+def build_master_zip(rows: list, pdf_dir: Path, work: Path):
+    try:
+        from pypdf import PdfWriter
+    except ImportError:
+        log.error("pypdf is not installed: pip install pypdf")
+        return None, 0, [("-", "PDF merge library (pypdf) is not installed on the server.")]
+
+    writer, merged, skipped = PdfWriter(), 0, []
+    for r in rows:
+        if r.get("status") != "downloaded":
+            continue
+        po = r.get("po")
+        pdf = pdf_dir / f"{po}.pdf"
+        if not pdf.exists():
+            skipped.append((po, "file missing"))
+            continue
+        try:
+            writer.append(str(pdf))
+            merged += 1
+        except Exception as e:
+            skipped.append((po, f"could not be merged ({type(e).__name__})"))
+    if not merged:
+        return None, 0, skipped
+
+    master = work / MASTER_PDF_NAME
+    with open(master, "wb") as f:
+        writer.write(f)
+    writer.close()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(master, arcname=MASTER_PDF_NAME)
+    return buf.getvalue(), merged, skipped
+
+
 def run_batch(po_list: list, user: str, token: str, mode: str = "pdf") -> dict:
-    """Run the worker in a private temp folder, show live progress, return rows (+ ZIP).
-    mode: "pdf" = PO PDF download, "summary" = PO summary page.
-    The worker gets the saved Nexus cookies only, never a password."""
     work = Path(tempfile.mkdtemp(prefix="nexus_run_"))
     out_dir, shots = work / "out", work / "shots"
     po_file = work / "pos.txt"
@@ -429,6 +464,7 @@ def run_batch(po_list: list, user: str, token: str, mode: str = "pdf") -> dict:
     bar = st.progress(0.0, text="Starting browser and logging in...")
     table_box = st.empty()
     rows, log_lines, final, zip_bytes = [], [], None, None
+    merged_count, merge_skipped = 0, []
     timed_out = threading.Event()
 
     try:
@@ -462,11 +498,15 @@ def run_batch(po_list: list, user: str, token: str, mode: str = "pdf") -> dict:
                 final = json.loads(line[len("RESULT_JSON:"):])
         proc.wait()
         get_session(token)
-        set_nexus_state(token, read_state_file(state_file))   # None -> session ended
+        set_nexus_state(token, read_state_file(state_file))
 
-        if mode == "pdf" and out_dir.exists() and any(out_dir.glob("*.pdf")):
-            archive = shutil.make_archive(str(work / "nexus_pdfs"), "zip", out_dir)
-            zip_bytes = Path(archive).read_bytes()
+        if mode in ("pdf", "master") and out_dir.exists() and any(out_dir.glob("*.pdf")):
+            if mode == "pdf":
+                archive = shutil.make_archive(str(work / "nexus_pdfs"), "zip", out_dir)
+                zip_bytes = Path(archive).read_bytes()
+            else:
+                bar.progress(1.0, text="Merging the PDFs into one file...")
+                zip_bytes, merged_count, merge_skipped = build_master_zip(rows, out_dir, work)
     finally:
         watchdog.cancel()
         if proc.poll() is None:
@@ -485,7 +525,8 @@ def run_batch(po_list: list, user: str, token: str, mode: str = "pdf") -> dict:
              mode, user, len(po_list), counts, timed_out.is_set())
 
     return {"rows": rows, "final": final, "zip": zip_bytes, "timed_out": timed_out.is_set(),
-            "total": len(po_list), "log": "\n".join(log_lines)}
+            "total": len(po_list), "log": "\n".join(log_lines),
+            "merged_count": merged_count, "merge_skipped": merge_skipped}
 
 
 def start_button(po_list: list, label: str, state_key: str, mode: str) -> None:
@@ -538,13 +579,13 @@ def error_count(counts: dict) -> int:
     return sum(counts.get(k, 0) for k in ("error", "login_failed", "session_expired"))
 
 
-# page: PO PDF download
-def pdf_page() -> None:
-    st.title("DPO PDF Downloader")
-    po_list = po_inputs("pdf")
-    start_button(po_list, "Start download", "batch", "pdf")
+def pdf_download_page(title: str, key: str, state_key: str, mode: str,
+                      zip_label: str, zip_name: str, csv_name: str) -> None:
+    st.title(title)
+    po_list = po_inputs(key)
+    start_button(po_list, "Start download", state_key, mode)
 
-    batch = st.session_state.get("batch")
+    batch = st.session_state.get(state_key)
     if not batch or batch_problem(batch):
         return
 
@@ -557,13 +598,31 @@ def pdf_page() -> None:
     )
     st.dataframe(df_res)
 
+    if mode == "master":
+        if batch.get("merged_count"):
+            st.info(f"{batch['merged_count']} PDF(s) merged into one file "
+                    f"({MASTER_PDF_NAME}), in the order the POs were entered.")
+        for po, reason in batch.get("merge_skipped", []):
+            st.warning(f"PO {po}: downloaded, but {reason}. It is not in the merged PDF.")
+
     c1, c2 = st.columns(2)
     if batch["zip"]:
-        c1.download_button("Download all PDFs (ZIP)", batch["zip"],
-                           file_name="nexus_pdfs.zip", mime="application/zip",
-                           type="primary")
+        c1.download_button(zip_label, batch["zip"], file_name=zip_name,
+                           mime="application/zip", type="primary")
     c2.download_button("Report (CSV)", df_res.to_csv(index=False).encode("utf-8"),
-                       file_name="nexus_download_report.csv", mime="text/csv")
+                       file_name=csv_name, mime="text/csv")
+
+
+def pdf_page() -> None:
+    pdf_download_page("DPO PDF Downloader", "pdf", "batch", "pdf",
+                      "Download all PDFs (ZIP)", "nexus_pdfs.zip",
+                      "nexus_download_report.csv")
+
+
+def master_po_page() -> None:
+    pdf_download_page("Master PO Download", "master", "master_batch", "master",
+                      "Download master PDF (ZIP)", "nexus_master_po.zip",
+                      "nexus_master_po_report.csv")
 
 
 # PO summary page
@@ -626,7 +685,8 @@ user = st.session_state["user"]
 
 with st.sidebar:
     st.write(f"Signed in as **{user}**")
-    page_choice = st.radio("Choose a tool", [PAGE_PDF, PAGE_SUMMARY], key="page")
+    page_choice = st.radio("Choose a tool", [PAGE_PDF, PAGE_MASTER_PO, PAGE_SUMMARY],
+                           key="page")
     st.divider()
     if st.button("Log out"):
         drop_session(st.session_state.get("token"))   # removes the saved Nexus cookies
@@ -641,5 +701,7 @@ if not nexus_session_alive(st.session_state["token"]):
 
 if page_choice == PAGE_SUMMARY:
     summary_page()
+elif page_choice == PAGE_MASTER_PO:
+    master_po_page()
 else:
     pdf_page()
