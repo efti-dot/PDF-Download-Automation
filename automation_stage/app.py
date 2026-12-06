@@ -328,9 +328,9 @@ def rows_to_df(rows: list) -> pd.DataFrame:
 
 
 def summary_excel(rows: list) -> bytes | None:
-    """One row per PO with its 'Totals' values. POs that failed go on a 2nd sheet."""
-    done = [{"PO": r["po"], **r["totals"]} for r in rows
-            if r.get("status") == "done" and r.get("totals")]
+    done = [{"PO": r["po"], "Plan": p["plan"], **p["totals"]}
+            for r in rows if r.get("status") == "done"
+            for p in r.get("plans", [])]
     failed = [r for r in rows if r.get("status") != "done"]
     if not done:
         return None
@@ -640,6 +640,7 @@ def summary_page() -> None:
     st.success(
         f"Finished. Done: {counts.get('done', 0)} | "
         f"Not found: {counts.get('not_found', 0)} | "
+        f"No active plan: {counts.get('no_active', 0)} | "
         f"Errors: {error_count(counts)}"
     )
     st.dataframe(df_res)

@@ -12,8 +12,7 @@ from nexus_login import (CONFIG, LoginError, OrdersPageError, SessionExpiredErro
 from nexus_order import open_order
 from nexus_pdf import download_pdf
 from nexus_search import search_po
-from nexus_summary import (ManifestsPageError, open_manifests_page, open_po_summary,
-                           read_summary_totals)
+from nexus_summary import ManifestsPageError, collect_po_summary, open_manifests_page
 
 PAUSE_BETWEEN_POS_MS = 300      # small pause
 MAX_ATTEMPTS = 2                # 1 try + 1 retry for error
@@ -64,13 +63,10 @@ def process_pdf(page, po_id: str, out: Path) -> dict:
     return download_pdf(page, po_id)
 
 
-# PO summary: open the summary page and read the "Totals" row
+# open active plans
 def process_summary(page, po_id: str, out: Path) -> dict:
     open_manifests_page(page)
-    opened = open_po_summary(page, po_id)
-    if opened["status"] != "opened":
-        return opened
-    return read_summary_totals(page, po_id, opened)
+    return collect_po_summary(page, po_id)
 
 
 def run(po_ids: list, out_dir: str, headless: bool, skip_existing: bool,
