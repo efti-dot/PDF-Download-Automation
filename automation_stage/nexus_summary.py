@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 from nexus_login import LoginError, get_logged_in_context, login, screenshot
 
 SUMMARY = {
-    "manifests_url": "https://network.infornexus.com/en/trade/PackingPlanManifestsView.jsp",
+    "manifests_url": "https://network.infornexus.com/en/trade/PackingPlanManifestsView.jsp?legacy=true&grain=PackingPlanManifest",
     "po_input_selector": "input[name='InProgressManifestsPageManagerpoNumberFilter']",
     "apply_selector": "input.styledActionButton[value='Apply']",
     "result_link_selector": ("td.listtablecell a[href*='ShipmentManifestPageResolver']"
